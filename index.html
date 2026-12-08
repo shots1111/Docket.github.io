@@ -1,0 +1,1316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  
+  <!-- Mobile Web App / PWA Meta Tags for iOS & Android Home Screen -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Ledger">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#F8FAFC">
+
+  <title>Ledger — Smart Expense & Receipt Scanner</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Chart.js for clean fintech charts -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Tesseract.js for real client-side receipt OCR on GitHub Pages -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+          },
+          colors: {
+            emerald: {
+              50: '#ecfdf5',
+              100: '#d1fae5',
+              500: '#10b981',
+              600: '#059669',
+              700: '#047857',
+            },
+            slate: {
+              50: '#f8fafc',
+              100: '#f1f5f9',
+              200: '#e2e8f0',
+              400: '#94a3b8',
+              500: '#64748b',
+              800: '#1e293b',
+              900: '#0f172a',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: radial-gradient(circle at top left, #f1f5f9, #e2e8f0);
+      -webkit-font-smoothing: antialiased;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+    }
+
+    /* On real mobile screens, go edge-to-edge native app mode */
+    @media (max-width: 639px) {
+      body {
+        background: #F8FAFC;
+        padding: 0 !important;
+      }
+      .iphone-chassis {
+        max-width: 100% !important;
+        width: 100vw !important;
+        height: 100dvh !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+      }
+      .safe-top {
+        padding-top: max(12px, env(safe-area-inset-top));
+      }
+      .safe-bottom {
+        padding-bottom: max(16px, env(safe-area-inset-bottom));
+      }
+    }
+
+    /* Hide scrollbar for Chrome, Safari and Opera */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* Scanning laser animation */
+    @keyframes scanLaser {
+      0% {
+        top: 6%;
+        opacity: 0.2;
+      }
+      15% {
+        opacity: 1;
+      }
+      85% {
+        opacity: 1;
+      }
+      100% {
+        top: 92%;
+        opacity: 0.2;
+      }
+    }
+
+    .animate-scan {
+      animation: scanLaser 2.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+    }
+
+    /* iPhone realistic outer bezel shadow (Desktop only) */
+    @media (min-width: 640px) {
+      .iphone-chassis {
+        box-shadow: 
+          0 25px 50px -12px rgba(15, 23, 42, 0.22),
+          0 0 0 2px #cbd5e1,
+          0 0 0 11px #1e293b,
+          0 0 0 13px #475569,
+          inset 0 0 4px rgba(255,255,255,0.4);
+      }
+    }
+
+    /* Smooth screen transitions */
+    .screen-view {
+      transition: opacity 0.22s ease, transform 0.22s ease;
+    }
+    .screen-hidden {
+      display: none;
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    .screen-active {
+      display: flex;
+      opacity: 1;
+      transform: translateY(0);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center sm:p-6 select-none">
+
+  <!-- Desktop-only Subtle Top Screen Switcher Pills for Quick Previewing -->
+  <div class="hidden sm:flex mb-4 flex-wrap items-center justify-center gap-1.5 bg-white/80 backdrop-blur-md px-3 py-1.5 rounded-full shadow-sm border border-slate-200/80 text-xs">
+    <span class="text-slate-400 font-medium mr-1">Desktop Preview:</span>
+    <button onclick="navigateTo('camera')" id="pill-camera" class="px-2.5 py-1 rounded-full font-medium transition-all bg-emerald-600 text-white">1. Capture</button>
+    <button onclick="triggerScanFlow()" id="pill-processing" class="px-2.5 py-1 rounded-full font-medium transition-all text-slate-600 hover:bg-slate-100">2. Scan</button>
+    <button onclick="navigateTo('review')" id="pill-review" class="px-2.5 py-1 rounded-full font-medium transition-all text-slate-600 hover:bg-slate-100">3. Review</button>
+    <button onclick="navigateTo('dashboard')" id="pill-dashboard" class="px-2.5 py-1 rounded-full font-medium transition-all text-slate-600 hover:bg-slate-100">4. Dashboard</button>
+    <button onclick="navigateTo('reports')" id="pill-reports" class="px-2.5 py-1 rounded-full font-medium transition-all text-slate-600 hover:bg-slate-100">5. Reports</button>
+  </div>
+
+  <!-- Main App Container (Full-bleed on Mobile, iPhone Frame on Desktop) -->
+  <div class="relative w-full sm:max-w-[390px] sm:h-[812px] bg-[#F8FAFC] sm:rounded-[48px] iphone-chassis overflow-hidden flex flex-col">
+    
+    <!-- Hardware Side Buttons (Desktop Visual Realism Only) -->
+    <div class="hidden sm:block absolute -left-[15px] top-28 w-[3px] h-8 bg-slate-600 rounded-l-md"></div>
+    <div class="hidden sm:block absolute -left-[15px] top-40 w-[3px] h-14 bg-slate-600 rounded-l-md"></div>
+    <div class="hidden sm:block absolute -left-[15px] top-56 w-[3px] h-14 bg-slate-600 rounded-l-md"></div>
+    <div class="hidden sm:block absolute -right-[15px] top-44 w-[3px] h-20 bg-slate-600 rounded-r-md"></div>
+
+    <!-- Desktop-only Mock iOS Status Bar + Dynamic Island (Hidden on real phones so native status bar shows) -->
+    <div class="hidden sm:flex relative z-40 pt-3 pb-2 px-7 items-center justify-between text-xs font-semibold text-slate-900 bg-transparent shrink-0">
+      <span>5:14</span>
+      <div class="w-[108px] h-[28px] bg-black rounded-full flex items-center justify-end px-3 shadow-inner">
+        <div class="w-2.5 h-2.5 rounded-full bg-[#1a1f36] border border-slate-700/60"></div>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <i data-lucide="signal" class="w-3.5 h-3.5 stroke-[2.5]"></i>
+        <i data-lucide="wifi" class="w-3.5 h-3.5 stroke-[2.5]"></i>
+        <div class="w-5 h-2.5 border border-slate-900 rounded-[3px] p-[1px] flex items-center">
+          <div class="w-full h-full bg-slate-900 rounded-[1px]"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notification Banner -->
+    <div id="toast-banner" class="absolute top-12 sm:top-14 left-4 right-4 z-50 transform -translate-y-28 opacity-0 transition-all duration-300 pointer-events-none">
+      <div class="bg-slate-900/95 backdrop-blur-md text-white px-4 py-3 rounded-2xl shadow-lg flex items-center gap-3 text-xs font-medium">
+        <div class="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+          <i data-lucide="check" class="w-3.5 h-3.5"></i>
+        </div>
+        <span id="toast-message">Expense saved to Ledger</span>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- SCREEN 1: CAMERA / UPLOAD SCREEN                                      -->
+    <!-- ===================================================================== -->
+    <div id="screen-camera" class="screen-view screen-active flex-1 flex-col justify-between px-5 safe-top safe-bottom sm:pb-7 sm:pt-1 relative overflow-hidden bg-[#F8FAFC]">
+      
+      <!-- Top Bar with App Name "Ledger" -->
+      <div class="flex items-center justify-between py-2 z-10">
+        <button onclick="navigateTo('dashboard')" class="w-9 h-9 rounded-full bg-white border border-slate-200/80 shadow-xs flex items-center justify-center text-slate-600 hover:bg-slate-50 active:scale-95 transition" title="View Dashboard">
+          <i data-lucide="layout-grid" class="w-4 h-4"></i>
+        </button>
+        <div class="flex items-center gap-2">
+          <div class="w-6 h-6 rounded-lg bg-emerald-600 flex items-center justify-center shadow-xs">
+            <div class="w-2.5 h-2.5 border-2 border-white rounded-xs"></div>
+          </div>
+          <span class="font-bold text-lg tracking-tight text-slate-900">Ledger</span>
+        </div>
+        <button onclick="toggleLiveCamera()" id="camera-toggle-btn" class="w-9 h-9 rounded-full bg-white border border-slate-200/80 shadow-xs flex items-center justify-center text-slate-600 hover:bg-slate-50 active:scale-95 transition" title="Toggle Live Phone Camera">
+          <i data-lucide="camera" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Large Centered Camera Viewfinder -->
+      <div class="relative flex-1 my-3 rounded-[28px] bg-slate-900 overflow-hidden shadow-inner border border-slate-200 flex items-center justify-center p-5">
+        <!-- Subtle ambient camera background -->
+        <div class="absolute inset-0 bg-gradient-to-b from-slate-800/80 via-slate-900/90 to-slate-950"></div>
+
+        <!-- Live Phone Camera Video Stream (Hidden until activated) -->
+        <video id="live-camera-video" autoplay playsinline muted class="hidden absolute inset-0 w-full h-full object-cover z-0"></video>
+        <canvas id="capture-canvas" class="hidden"></canvas>
+        
+        <!-- Viewfinder Corner Reticles -->
+        <div class="absolute top-5 left-5 w-7 h-7 border-t-[3px] border-l-[3px] border-emerald-400 rounded-tl-xl opacity-90 z-10 pointer-events-none"></div>
+        <div class="absolute top-5 right-5 w-7 h-7 border-t-[3px] border-r-[3px] border-emerald-400 rounded-tr-xl opacity-90 z-10 pointer-events-none"></div>
+        <div class="absolute bottom-5 left-5 w-7 h-7 border-b-[3px] border-l-[3px] border-emerald-400 rounded-bl-xl opacity-90 z-10 pointer-events-none"></div>
+        <div class="absolute bottom-5 right-5 w-7 h-7 border-b-[3px] border-r-[3px] border-emerald-400 rounded-br-xl opacity-90 z-10 pointer-events-none"></div>
+
+        <!-- Helper Pill inside Viewfinder -->
+        <button onclick="toggleLiveCamera()" id="viewfinder-status-pill" class="absolute top-5 z-20 bg-black/55 backdrop-blur-md text-white/95 text-[11px] font-medium px-3 py-1.5 rounded-full border border-white/15 flex items-center gap-1.5 active:scale-95 transition">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          <span id="viewfinder-status-text">Tap to enable live camera</span>
+        </button>
+
+        <!-- Photorealistic Paper Receipt Mockup (Shown when live camera is off) -->
+        <div id="receipt-card-preview" class="relative z-10 w-[225px] bg-white text-slate-800 shadow-2xl rounded-sm px-5 py-5 transform -rotate-1 transition-all duration-300">
+          <div class="absolute inset-0 bg-gradient-to-br from-white via-slate-50/40 to-slate-100/60 pointer-events-none"></div>
+          
+          <div class="relative z-10 text-center border-b border-dashed border-slate-300 pb-3 mb-3">
+            <div id="preview-logo-badge" class="w-7 h-7 mx-auto mb-1.5 rounded-full bg-sky-50 text-sky-600 flex items-center justify-center font-bold text-xs border border-sky-100">
+              BB
+            </div>
+            <h3 id="preview-merchant-title" class="font-bold text-xs tracking-wider uppercase text-slate-900">BLUE BOTTLE COFFEE</h3>
+            <p class="text-[10px] text-slate-400 mt-0.5">315 Linden St, San Francisco</p>
+            <p class="text-[10px] text-slate-400">Dec 7, 2026 • 8:42 AM</p>
+          </div>
+
+          <div id="preview-items-list" class="relative z-10 space-y-1.5 text-[11px] font-mono border-b border-dashed border-slate-300 pb-3 mb-3">
+            <div class="flex justify-between">
+              <span class="text-slate-600">1x Gibraltar Latte</span>
+              <span class="font-medium text-slate-800">$5.75</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-600">1x Avocado Toast</span>
+              <span class="font-medium text-slate-800">$11.13</span>
+            </div>
+          </div>
+
+          <div class="relative z-10 space-y-1 text-[11px] font-mono">
+            <div class="flex justify-between text-slate-500">
+              <span>Subtotal</span>
+              <span id="preview-subtotal">$16.88</span>
+            </div>
+            <div class="flex justify-between text-slate-500">
+              <span>Tax</span>
+              <span id="preview-tax">$1.52</span>
+            </div>
+            <div class="flex justify-between font-bold text-slate-900 text-xs pt-1.5 border-t border-slate-200">
+              <span>TOTAL</span>
+              <span id="preview-total">$18.40</span>
+            </div>
+          </div>
+
+          <div class="relative z-10 mt-4 pt-2 border-t border-dashed border-slate-200 text-center">
+            <p id="preview-payment" class="text-[9px] font-mono text-slate-400">VISA •••• 4242 • AUTH 094821</p>
+            <div class="mt-2 h-5 w-3/4 mx-auto opacity-40 bg-[repeating-linear-gradient(90deg,#0f172a,#0f172a_2px,transparent_2px,transparent_4px,#0f172a_4px,#0f172a_5px,transparent_5px,transparent_8px)]"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Camera Controls: Gallery Icon in Corner + Floating Capture Receipt Button -->
+      <div class="pt-2 flex items-center justify-between gap-3 z-10">
+        <!-- Gallery / Native Mobile Camera File Picker -->
+        <label for="receipt-upload" class="w-12 h-12 rounded-2xl bg-white border border-slate-200 shadow-sm flex items-center justify-center text-slate-700 hover:bg-slate-50 active:scale-95 transition cursor-pointer shrink-0" title="Upload or Snap Receipt Photo">
+          <i data-lucide="image" class="w-5 h-5 text-slate-600"></i>
+          <input id="receipt-upload" type="file" accept="image/*" class="hidden" onchange="handleGalleryUpload(event)">
+        </label>
+
+        <!-- Floating Primary Button: Capture Receipt -->
+        <button onclick="triggerScanFlow()" class="flex-1 h-13 py-3.5 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-semibold text-sm shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2.5 transition-all">
+          <i data-lucide="scan-line" class="w-4 h-4"></i>
+          <span>Capture Receipt</span>
+        </button>
+
+        <!-- Sample Switcher Icon -->
+        <button onclick="cycleSampleReceipt()" class="w-12 h-12 rounded-2xl bg-white border border-slate-200 shadow-sm flex items-center justify-center text-slate-500 hover:text-emerald-600 hover:bg-slate-50 active:scale-95 transition shrink-0" title="Switch Sample Receipt">
+          <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+
+
+    <!-- ===================================================================== -->
+    <!-- SCREEN 2: PROCESSING SCREEN                                           -->
+    <!-- ===================================================================== -->
+    <div id="screen-processing" class="screen-view screen-hidden flex-1 flex-col justify-between px-5 safe-top safe-bottom sm:pb-8 sm:pt-1 bg-[#F8FAFC]">
+      
+      <!-- Top Bar -->
+      <div class="flex items-center justify-between py-2">
+        <button onclick="cancelScan()" class="w-9 h-9 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-600 active:scale-95 transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+        <span class="font-bold text-lg tracking-tight text-slate-900">Ledger</span>
+        <div class="w-9"></div>
+      </div>
+
+      <!-- Receipt Photo with Subtle Scanning Animation Overlay -->
+      <div class="flex-1 flex flex-col items-center justify-center my-2">
+        <div class="relative w-[250px] min-h-[300px] rounded-2xl bg-white p-5 shadow-xl border border-emerald-500/30 overflow-hidden flex flex-col justify-center">
+          
+          <!-- Emerald Glowing Scan Laser Line -->
+          <div class="animate-scan absolute left-0 right-0 h-1 bg-gradient-to-r from-transparent via-emerald-500 to-transparent shadow-[0_0_15px_3px_rgba(16,185,129,0.55)] z-20"></div>
+          
+          <!-- Subtle emerald tint sweep -->
+          <div class="absolute inset-0 bg-emerald-500/[0.03] pointer-events-none z-10"></div>
+
+          <!-- Uploaded/Captured Real Image Preview (Shown if user took/uploaded a real photo) -->
+          <img id="scan-real-image" src="" alt="Captured Receipt" class="hidden w-full max-h-[310px] object-contain rounded-lg z-0">
+
+          <!-- Mock Receipt Content Being Scanned (Shown when using sample receipt) -->
+          <div id="scan-mock-receipt">
+            <div class="text-center border-b border-dashed border-slate-300 pb-3 mb-3">
+              <div class="w-7 h-7 mx-auto mb-1.5 rounded-full bg-sky-50 text-sky-600 flex items-center justify-center font-bold text-xs">
+                BB
+              </div>
+              <h3 id="scan-merchant-title" class="font-bold text-xs tracking-wider uppercase text-slate-900">BLUE BOTTLE COFFEE</h3>
+              <p class="text-[10px] text-slate-400 mt-0.5">315 Linden St, San Francisco</p>
+              <p class="text-[10px] text-slate-400">Dec 7, 2026 • 8:42 AM</p>
+            </div>
+
+            <div class="space-y-1.5 text-[11px] font-mono border-b border-dashed border-slate-300 pb-3 mb-3">
+              <div class="flex justify-between">
+                <span class="text-slate-600">1x Gibraltar Latte</span>
+                <span class="font-medium text-slate-800">$5.75</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-slate-600">1x Avocado Toast</span>
+                <span class="font-medium text-slate-800">$11.13</span>
+              </div>
+            </div>
+
+            <div class="space-y-1 text-[11px] font-mono">
+              <div class="flex justify-between text-slate-500">
+                <span>Subtotal</span>
+                <span>$16.88</span>
+              </div>
+              <div class="flex justify-between text-slate-500">
+                <span>CA Tax (9.0%)</span>
+                <span class="bg-emerald-100/80 text-emerald-800 px-1 rounded">$1.52</span>
+              </div>
+              <div class="flex justify-between font-bold text-slate-900 text-xs pt-1.5 border-t border-slate-200">
+                <span>TOTAL</span>
+                <span class="bg-emerald-100/80 text-emerald-800 px-1 rounded">$18.40</span>
+              </div>
+            </div>
+
+            <div class="mt-4 pt-2 border-t border-dashed border-slate-200 text-center">
+              <p class="text-[9px] font-mono text-slate-400">VISA •••• 4242 • AUTH 094821</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Text Below: "Extracting details..." and Progress Indicator -->
+        <div class="mt-8 w-full max-w-[260px] text-center">
+          <div class="flex items-center justify-center gap-2 mb-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
+            <p class="text-sm font-semibold text-slate-800">Extracting details…</p>
+          </div>
+          <p id="scan-substatus" class="text-xs text-slate-400 mb-4">Detecting merchant & line items</p>
+          
+          <!-- Sleek Progress Bar -->
+          <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+            <div id="scan-progress-bar" class="h-full bg-emerald-600 rounded-full transition-all duration-300 ease-out" style="width: 15%"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="h-4"></div>
+    </div>
+
+
+    <!-- ===================================================================== -->
+    <!-- SCREEN 3: REVIEW & CONFIRM SCREEN                                     -->
+    <!-- ===================================================================== -->
+    <div id="screen-review" class="screen-view screen-hidden flex-1 flex-col justify-between px-5 safe-top safe-bottom sm:pb-6 sm:pt-1 bg-[#F8FAFC] overflow-y-auto no-scrollbar">
+      
+      <!-- Top Header -->
+      <div>
+        <div class="flex items-center justify-between py-2 mb-2">
+          <button onclick="navigateTo('camera')" class="w-9 h-9 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50 active:scale-95 transition">
+            <i data-lucide="arrow-left" class="w-4 h-4"></i>
+          </button>
+          <span class="font-semibold text-base text-slate-900">Review Expense</span>
+          <span id="review-confidence-badge" class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70">99% Match</span>
+        </div>
+
+        <!-- Highlight Total Card -->
+        <div class="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs mb-3.5 flex items-center justify-between">
+          <div>
+            <span class="text-[11px] font-medium uppercase tracking-wider text-slate-400 block">Total Amount</span>
+            <div class="flex items-baseline gap-1 mt-0.5">
+              <span class="text-xl font-bold text-slate-400">$</span>
+              <input id="input-total" type="number" inputmode="decimal" step="0.01" value="18.40" class="text-3xl font-bold text-slate-900 w-32 bg-transparent focus:outline-none focus:ring-2 focus:ring-emerald-500/30 rounded-lg px-1 -ml-1">
+            </div>
+          </div>
+          <div class="w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
+            <i data-lucide="receipt" class="w-5 h-5"></i>
+          </div>
+        </div>
+
+        <!-- Clean Card Layout Showing Extracted Editable Data -->
+        <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs divide-y divide-slate-100 overflow-hidden">
+          
+          <!-- Merchant -->
+          <div class="p-3.5 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 text-slate-500 shrink-0">
+              <i data-lucide="store" class="w-4 h-4 text-slate-400"></i>
+              <span class="text-xs font-medium">Merchant</span>
+            </div>
+            <input id="input-merchant" type="text" value="Blue Bottle Coffee" class="text-right text-xs font-semibold text-slate-900 bg-slate-50/70 hover:bg-slate-100/80 focus:bg-white focus:ring-2 focus:ring-emerald-500/30 focus:outline-none rounded-lg px-2.5 py-1.5 w-44 transition">
+          </div>
+
+          <!-- Date -->
+          <div class="p-3.5 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 text-slate-500 shrink-0">
+              <i data-lucide="calendar" class="w-4 h-4 text-slate-400"></i>
+              <span class="text-xs font-medium">Date</span>
+            </div>
+            <input id="input-date" type="text" value="Dec 7, 2026" class="text-right text-xs font-semibold text-slate-900 bg-slate-50/70 hover:bg-slate-100/80 focus:bg-white focus:ring-2 focus:ring-emerald-500/30 focus:outline-none rounded-lg px-2.5 py-1.5 w-36 transition">
+          </div>
+
+          <!-- Category (Auto-suggested, editable dropdown) -->
+          <div class="p-3.5 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 text-slate-500 shrink-0">
+              <i data-lucide="tag" class="w-4 h-4 text-slate-400"></i>
+              <span class="text-xs font-medium">Category</span>
+            </div>
+            <div class="relative flex items-center">
+              <select id="input-category" class="appearance-none text-right text-xs font-semibold text-emerald-700 bg-emerald-50/80 hover:bg-emerald-100/70 border border-emerald-200/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 rounded-lg pl-3 pr-7 py-1.5 cursor-pointer transition">
+                <option value="Meals" selected>Meals</option>
+                <option value="Travel">Travel</option>
+                <option value="Software">Software</option>
+                <option value="Office">Office</option>
+              </select>
+              <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-emerald-700 absolute right-2 pointer-events-none"></i>
+            </div>
+          </div>
+
+          <!-- Tax -->
+          <div class="p-3.5 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 text-slate-500 shrink-0">
+              <i data-lucide="percent" class="w-4 h-4 text-slate-400"></i>
+              <span class="text-xs font-medium">Tax</span>
+            </div>
+            <div class="flex items-center bg-slate-50/70 hover:bg-slate-100/80 rounded-lg px-2.5 py-1.5">
+              <span class="text-xs font-semibold text-slate-400 mr-0.5">$</span>
+              <input id="input-tax" type="number" inputmode="decimal" step="0.01" value="1.52" class="text-right text-xs font-semibold text-slate-900 bg-transparent focus:outline-none w-16">
+            </div>
+          </div>
+
+          <!-- Payment -->
+          <div class="p-3.5 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 text-slate-500 shrink-0">
+              <i data-lucide="credit-card" class="w-4 h-4 text-slate-400"></i>
+              <span class="text-xs font-medium">Payment</span>
+            </div>
+            <input id="input-payment" type="text" value="Visa •••• 4242" class="text-right text-xs font-semibold text-slate-900 bg-slate-50/70 hover:bg-slate-100/80 focus:bg-white focus:ring-2 focus:ring-emerald-500/30 focus:outline-none rounded-lg px-2.5 py-1.5 w-36 transition">
+          </div>
+
+        </div>
+        
+        <p class="text-[11px] text-slate-400 text-center mt-2.5 flex items-center justify-center gap-1">
+          <i data-lucide="pencil" class="w-3 h-3"></i> Tap any field above to edit extracted values
+        </p>
+      </div>
+
+      <!-- Big "Save Expense" Button at Bottom -->
+      <div class="pt-3">
+        <button onclick="saveReviewedExpense()" class="w-full py-3.5 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-semibold text-sm shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 transition-all">
+          <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+          <span>Save Expense</span>
+        </button>
+      </div>
+    </div>
+
+
+    <!-- ===================================================================== -->
+    <!-- SCREEN 4: EXPENSES DASHBOARD                                          -->
+    <!-- ===================================================================== -->
+    <div id="screen-dashboard" class="screen-view screen-hidden flex-1 flex-col justify-between bg-[#F8FAFC] overflow-hidden safe-top">
+      
+      <!-- Scrollable Dashboard Body -->
+      <div class="flex-1 overflow-y-auto no-scrollbar px-5 pt-1 pb-4">
+        
+        <!-- Top Header -->
+        <div class="flex items-center justify-between py-2 mb-3">
+          <div>
+            <p class="text-[11px] font-medium text-slate-400">Ledger Mobile</p>
+            <h1 class="text-lg font-bold text-slate-900 tracking-tight">Expenses</h1>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="navigateTo('camera')" class="px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-xs font-semibold flex items-center gap-1 hover:bg-emerald-100 active:scale-95 transition">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i> Scan
+            </button>
+            <div class="w-8 h-8 rounded-full bg-slate-200 border border-white shadow-xs flex items-center justify-center text-xs font-bold text-slate-700">
+              AM
+            </div>
+          </div>
+        </div>
+
+        <!-- Top Summary Cards: "This Month" and "Top Category" -->
+        <div class="grid grid-cols-2 gap-3 mb-4">
+          <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-[11px] font-medium text-slate-400">This Month</span>
+              <span class="text-[10px] font-semibold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded-md">Live</span>
+            </div>
+            <p id="dashboard-total-amount" class="text-xl font-bold text-slate-900 tracking-tight">$2,450.00</p>
+          </div>
+
+          <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-[11px] font-medium text-slate-400">Top Category</span>
+              <span id="dashboard-top-dot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
+            </div>
+            <p id="dashboard-top-category" class="text-lg font-bold text-slate-900 tracking-tight">Meals</p>
+            <p id="dashboard-top-sub" class="text-[10px] text-slate-400 mt-0.5">38% of total spend</p>
+          </div>
+        </div>
+
+        <!-- Simple Category Breakdown Bar -->
+        <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs mb-4">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-semibold text-slate-800">Spending Breakdown</span>
+            <button onclick="navigateTo('reports')" class="text-[11px] font-medium text-emerald-600 hover:underline">Details</button>
+          </div>
+          
+          <!-- Segmented Horizontal Progress Bar -->
+          <div id="breakdown-bar" class="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden flex gap-0.5 mb-2.5">
+            <div id="bar-meals" style="width: 38%" class="bg-emerald-500 h-full transition-all duration-300"></div>
+            <div id="bar-travel" style="width: 28%" class="bg-sky-500 h-full transition-all duration-300"></div>
+            <div id="bar-software" style="width: 20%" class="bg-amber-400 h-full transition-all duration-300"></div>
+            <div id="bar-office" style="width: 14%" class="bg-violet-500 h-full transition-all duration-300"></div>
+          </div>
+
+          <!-- Legend -->
+          <div class="flex items-center justify-between text-[10px] text-slate-500">
+            <div class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500"></span>Meals</div>
+            <div class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-sky-500"></span>Travel</div>
+            <div class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-400"></span>Software</div>
+            <div class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-violet-500"></span>Office</div>
+          </div>
+        </div>
+
+        <!-- Recent Expenses Clean Timeline -->
+        <div>
+          <div class="flex items-center justify-between mb-2.5">
+            <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Recent Expenses</h2>
+            <span id="expense-count-badge" class="text-[11px] text-slate-400">6 items</span>
+          </div>
+
+          <div id="expenses-list-container" class="space-y-2">
+            <!-- Dynamically populated by JS -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Navigation Bar: Home, Add, Reports, Settings -->
+      <div class="bg-white border-t border-slate-200/80 px-6 py-2.5 safe-bottom sm:pb-5 flex items-center justify-between shrink-0">
+        <button onclick="navigateTo('dashboard')" class="flex flex-col items-center gap-1 text-emerald-600">
+          <i data-lucide="home" class="w-5 h-5"></i>
+          <span class="text-[10px] font-semibold">Home</span>
+        </button>
+        <button onclick="navigateTo('camera')" class="flex flex-col items-center gap-1 text-slate-400 hover:text-slate-700 transition">
+          <div class="w-9 h-9 -mt-4 rounded-full bg-emerald-600 text-white shadow-md shadow-emerald-600/30 flex items-center justify-center">
+            <i data-lucide="plus" class="w-5 h-5"></i>
+          </div>
+          <span class="text-[10px] font-medium">Add</span>
+        </button>
+        <button onclick="navigateTo('reports')" class="flex flex-col items-center gap-1 text-slate-400 hover:text-slate-700 transition">
+          <i data-lucide="pie-chart" class="w-5 h-5"></i>
+          <span class="text-[10px] font-medium">Reports</span>
+        </button>
+        <button onclick="resetDemoData()" class="flex flex-col items-center gap-1 text-slate-400 hover:text-slate-700 transition" title="Reset Demo Data">
+          <i data-lucide="settings" class="w-5 h-5"></i>
+          <span class="text-[10px] font-medium">Settings</span>
+        </button>
+      </div>
+    </div>
+
+
+    <!-- ===================================================================== -->
+    <!-- SCREEN 5: REPORTS SCREEN                                              -->
+    <!-- ===================================================================== -->
+    <div id="screen-reports" class="screen-view screen-hidden flex-1 flex-col justify-between bg-[#F8FAFC] overflow-hidden safe-top">
+      
+      <div class="flex-1 overflow-y-auto no-scrollbar px-5 pt-1 pb-4">
+        
+        <!-- Top Header with Export Button -->
+        <div class="flex items-center justify-between py-2 mb-3">
+          <h1 class="text-lg font-bold text-slate-900 tracking-tight">Reports</h1>
+          <button onclick="exportCSV()" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 shadow-xs text-xs font-semibold text-slate-700 hover:bg-slate-50 active:scale-95 transition flex items-center gap-1.5">
+            <i data-lucide="download" class="w-3.5 h-3.5 text-emerald-600"></i>
+            <span>Export</span>
+          </button>
+        </div>
+
+        <!-- Date Range Filter Pills -->
+        <div class="bg-slate-200/70 p-1 rounded-xl grid grid-cols-3 gap-1 mb-4 text-xs font-medium">
+          <button onclick="setReportRange('week', this)" class="range-btn py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">This Week</button>
+          <button onclick="setReportRange('month', this)" class="range-btn py-1.5 rounded-lg bg-white text-slate-900 shadow-xs font-semibold transition">Dec 2026</button>
+          <button onclick="setReportRange('quarter', this)" class="range-btn py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">Q4 2026</button>
+        </div>
+
+        <!-- Monthly Spending by Category Chart Card -->
+        <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs mb-4">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-xs font-semibold text-slate-800">Spending by Category</span>
+            <span id="report-period-label" class="text-[11px] text-slate-400">Dec 1 – Dec 31, 2026</span>
+          </div>
+          
+          <!-- Doughnut Chart Container -->
+          <div class="relative h-44 w-full flex items-center justify-center my-2">
+            <canvas id="categoryChart"></canvas>
+            <!-- Center Donut Total -->
+            <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+              <span class="text-[10px] font-medium text-slate-400 uppercase">Total</span>
+              <span id="report-donut-total" class="text-base font-bold text-slate-900">$2,450</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Category Breakdown List -->
+        <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs divide-y divide-slate-100">
+          <div class="p-3.5 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+              <div>
+                <p class="text-xs font-semibold text-slate-800">Meals & Dining</p>
+                <p id="rep-meals-count" class="text-[10px] text-slate-400">3 transactions</p>
+              </div>
+            </div>
+            <div class="text-right">
+              <p id="rep-meals" class="text-xs font-bold text-slate-900">$931.00</p>
+              <p id="rep-meals-pct" class="text-[10px] text-emerald-600 font-medium">38%</p>
+            </div>
+          </div>
+
+          <div class="p-3.5 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-sky-500"></span>
+              <div>
+                <p class="text-xs font-semibold text-slate-800">Travel & Transit</p>
+                <p id="rep-travel-count" class="text-[10px] text-slate-400">1 transaction</p>
+              </div>
+            </div>
+            <div class="text-right">
+              <p id="rep-travel" class="text-xs font-bold text-slate-900">$686.00</p>
+              <p id="rep-travel-pct" class="text-[10px] text-slate-400 font-medium">28%</p>
+            </div>
+          </div>
+
+          <div class="p-3.5 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+              <div>
+                <p class="text-xs font-semibold text-slate-800">Software & SaaS</p>
+                <p id="rep-software-count" class="text-[10px] text-slate-400">1 transaction</p>
+              </div>
+            </div>
+            <div class="text-right">
+              <p id="rep-software" class="text-xs font-bold text-slate-900">$490.00</p>
+              <p id="rep-software-pct" class="text-[10px] text-slate-400 font-medium">20%</p>
+            </div>
+          </div>
+
+          <div class="p-3.5 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-violet-500"></span>
+              <div>
+                <p class="text-xs font-semibold text-slate-800">Office Supplies</p>
+                <p id="rep-office-count" class="text-[10px] text-slate-400">1 transaction</p>
+              </div>
+            </div>
+            <div class="text-right">
+              <p id="rep-office" class="text-xs font-bold text-slate-900">$343.00</p>
+              <p id="rep-office-pct" class="text-[10px] text-slate-400 font-medium">14%</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Navigation Bar: Home, Add, Reports, Settings -->
+      <div class="bg-white border-t border-slate-200/80 px-6 py-2.5 safe-bottom sm:pb-5 flex items-center justify-between shrink-0">
+        <button onclick="navigateTo('dashboard')" class="flex flex-col items-center gap-1 text-slate-400 hover:text-slate-700 transition">
+          <i data-lucide="home" class="w-5 h-5"></i>
+          <span class="text-[10px] font-medium">Home</span>
+        </button>
+        <button onclick="navigateTo('camera')" class="flex flex-col items-center gap-1 text-slate-400 hover:text-slate-700 transition">
+          <div class="w-9 h-9 -mt-4 rounded-full bg-emerald-600 text-white shadow-md shadow-emerald-600/30 flex items-center justify-center">
+            <i data-lucide="plus" class="w-5 h-5"></i>
+          </div>
+          <span class="text-[10px] font-medium">Add</span>
+        </button>
+        <button onclick="navigateTo('reports')" class="flex flex-col items-center gap-1 text-emerald-600">
+          <i data-lucide="pie-chart" class="w-5 h-5"></i>
+          <span class="text-[10px] font-semibold">Reports</span>
+        </button>
+        <button onclick="resetDemoData()" class="flex flex-col items-center gap-1 text-slate-400 hover:text-slate-700 transition" title="Reset Demo Data">
+          <i data-lucide="settings" class="w-5 h-5"></i>
+          <span class="text-[10px] font-medium">Settings</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Desktop-only iOS Home Indicator Bar -->
+    <div class="hidden sm:block absolute bottom-1.5 left-1/2 -translate-x-1/2 w-32 h-1 bg-slate-900/20 rounded-full z-40 pointer-events-none"></div>
+  </div>
+
+  <!-- Application State, Real Camera, OCR & LocalStorage Logic -->
+  <script>
+    lucide.createIcons();
+
+    const STORAGE_KEY = 'ledger_fintech_expenses_v1';
+
+    const CATEGORY_COLORS = {
+      'Meals': { dot: 'bg-emerald-500', hex: '#10b981' },
+      'Travel': { dot: 'bg-sky-500', hex: '#0ea5e9' },
+      'Software': { dot: 'bg-amber-400', hex: '#fbbf24' },
+      'Office': { dot: 'bg-violet-500', hex: '#8b5cf6' }
+    };
+
+    const DEFAULT_EXPENSES = [
+      { id: 1, merchant: 'Delta Air Lines', amount: 686.00, category: 'Travel', date: 'Dec 5, 2026', payment: 'Visa •••• 4242' },
+      { id: 2, merchant: 'Sweetgreen', amount: 24.50, category: 'Meals', date: 'Dec 4, 2026', payment: 'Visa •••• 4242' },
+      { id: 3, merchant: 'Figma Organization', amount: 490.00, category: 'Software', date: 'Dec 3, 2026', payment: 'Amex •••• 1008' },
+      { id: 4, merchant: 'Tartine Manufactory', amount: 64.20, category: 'Meals', date: 'Dec 2, 2026', payment: 'Visa •••• 4242' },
+      { id: 5, merchant: 'Apple Store Fifth Ave', amount: 343.00, category: 'Office', date: 'Dec 1, 2026', payment: 'Visa •••• 4242' },
+      { id: 6, merchant: 'Nobu Downtown', amount: 823.90, category: 'Meals', date: 'Nov 29, 2026', payment: 'Amex •••• 1008' }
+    ];
+
+    // Load saved expenses from phone localStorage or fall back to baseline
+    let expenses = [];
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      expenses = saved ? JSON.parse(saved) : [...DEFAULT_EXPENSES];
+    } catch (e) {
+      expenses = [...DEFAULT_EXPENSES];
+    }
+
+    function persistExpenses() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(expenses));
+      } catch (e) {
+        // Ignore storage quota errors in private mode
+      }
+    }
+
+    const sampleReceipts = [
+      {
+        badge: 'BB',
+        merchant: 'Blue Bottle Coffee',
+        upper: 'BLUE BOTTLE COFFEE',
+        date: 'Dec 7, 2026',
+        items: [
+          { name: '1x Gibraltar Latte', price: '$5.75' },
+          { name: '1x Avocado Toast', price: '$11.13' }
+        ],
+        subtotal: '$16.88',
+        total: '18.40',
+        tax: '1.52',
+        category: 'Meals',
+        payment: 'Visa •••• 4242'
+      },
+      {
+        badge: 'UB',
+        merchant: 'Uber Black',
+        upper: 'UBER TRIP RECEIPT',
+        date: 'Dec 7, 2026',
+        items: [
+          { name: 'SFO Airport -> Downtown', price: '$39.40' },
+          { name: 'Airport Surcharge', price: '$3.40' }
+        ],
+        subtotal: '$39.40',
+        total: '42.80',
+        tax: '3.40',
+        category: 'Travel',
+        payment: 'Visa •••• 4242'
+      },
+      {
+        badge: 'NL',
+        merchant: 'Notion Labs Inc.',
+        upper: 'NOTION LABS INC.',
+        date: 'Dec 7, 2026',
+        items: [
+          { name: 'Plus Plan (6 Seats)', price: '$96.00' }
+        ],
+        subtotal: '$96.00',
+        total: '96.00',
+        tax: '0.00',
+        category: 'Software',
+        payment: 'Amex •••• 1008'
+      }
+    ];
+
+    let currentSampleIdx = 0;
+    let scanTimer = null;
+    let categoryChartInstance = null;
+    let liveStream = null;
+    let isLiveCameraActive = false;
+    let currentReportMultiplier = 1;
+
+    // Navigation controller
+    function navigateTo(screenName) {
+      const screens = ['camera', 'processing', 'review', 'dashboard', 'reports'];
+      screens.forEach(s => {
+        const el = document.getElementById(`screen-${s}`);
+        const pill = document.getElementById(`pill-${s}`);
+        if (s === screenName) {
+          el.classList.remove('screen-hidden');
+          el.classList.add('screen-active');
+          if (pill) {
+            pill.classList.add('bg-emerald-600', 'text-white');
+            pill.classList.remove('text-slate-600', 'hover:bg-slate-100');
+          }
+        } else {
+          el.classList.remove('screen-active');
+          el.classList.add('screen-hidden');
+          if (pill) {
+            pill.classList.remove('bg-emerald-600', 'text-white');
+            pill.classList.add('text-slate-600', 'hover:bg-slate-100');
+          }
+        }
+      });
+
+      if (screenName !== 'camera' && isLiveCameraActive) {
+        stopLiveCamera();
+      }
+
+      if (screenName === 'dashboard') {
+        renderDashboard();
+      } else if (screenName === 'reports') {
+        renderReportsChart(currentReportMultiplier);
+      }
+    }
+
+    // Toggle Real Phone Rear Camera (Works over HTTPS on GitHub Pages)
+    async function toggleLiveCamera() {
+      const videoEl = document.getElementById('live-camera-video');
+      const mockReceiptEl = document.getElementById('receipt-card-preview');
+      const statusTextEl = document.getElementById('viewfinder-status-text');
+      const toggleBtn = document.getElementById('camera-toggle-btn');
+
+      if (isLiveCameraActive) {
+        stopLiveCamera();
+        return;
+      }
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast('Use gallery icon to snap or upload photo');
+        return;
+      }
+
+      try {
+        liveStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false
+        });
+        videoEl.srcObject = liveStream;
+        videoEl.classList.remove('hidden');
+        mockReceiptEl.classList.add('hidden');
+        isLiveCameraActive = true;
+        statusTextEl.textContent = 'Live camera active • Align receipt';
+        toggleBtn.classList.add('bg-emerald-50', 'text-emerald-600', 'border-emerald-200');
+      } catch (err) {
+        showToast('Camera permission denied — tap gallery icon instead');
+      }
+    }
+
+    function stopLiveCamera() {
+      const videoEl = document.getElementById('live-camera-video');
+      const mockReceiptEl = document.getElementById('receipt-card-preview');
+      const statusTextEl = document.getElementById('viewfinder-status-text');
+      const toggleBtn = document.getElementById('camera-toggle-btn');
+
+      if (liveStream) {
+        liveStream.getTracks().forEach(track => track.stop());
+        liveStream = null;
+      }
+      videoEl.classList.add('hidden');
+      mockReceiptEl.classList.remove('hidden');
+      isLiveCameraActive = false;
+      statusTextEl.textContent = 'Tap to enable live camera';
+      toggleBtn.classList.remove('bg-emerald-50', 'text-emerald-600', 'border-emerald-200');
+    }
+
+    // Cycle sample receipt on Screen 1
+    function cycleSampleReceipt() {
+      if (isLiveCameraActive) stopLiveCamera();
+      currentSampleIdx = (currentSampleIdx + 1) % sampleReceipts.length;
+      const sample = sampleReceipts[currentSampleIdx];
+      
+      document.getElementById('preview-logo-badge').textContent = sample.badge;
+      document.getElementById('preview-merchant-title').textContent = sample.upper;
+      document.getElementById('scan-merchant-title').textContent = sample.upper;
+      document.getElementById('preview-subtotal').textContent = sample.subtotal;
+      document.getElementById('preview-tax').textContent = `$${sample.tax}`;
+      document.getElementById('preview-total').textContent = `$${sample.total}`;
+      document.getElementById('preview-payment').textContent = `${sample.payment} • AUTH 094821`;
+
+      document.getElementById('preview-items-list').innerHTML = sample.items.map(it => `
+        <div class="flex justify-between">
+          <span class="text-slate-600">${it.name}</span>
+          <span class="font-medium text-slate-800">${it.price}</span>
+        </div>
+      `).join('');
+
+      populateReviewForm(sample.merchant, sample.date, sample.total, sample.tax, sample.category, sample.payment, '99% Match');
+      showToast(`Loaded sample: ${sample.merchant}`);
+    }
+
+    function populateReviewForm(merchant, date, total, tax, category, payment, badgeText) {
+      document.getElementById('input-merchant').value = merchant;
+      document.getElementById('input-date').value = date;
+      document.getElementById('input-total').value = total;
+      document.getElementById('input-tax').value = tax;
+      document.getElementById('input-category').value = category;
+      document.getElementById('input-payment').value = payment;
+      document.getElementById('review-confidence-badge').textContent = badgeText;
+    }
+
+    // Handle gallery upload or phone camera photo
+    function handleGalleryUpload(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        runRealImageOCR(e.target.result);
+      };
+      reader.readAsDataURL(file);
+      event.target.value = '';
+    }
+
+    // Trigger Scan from Capture Receipt button
+    function triggerScanFlow() {
+      if (isLiveCameraActive) {
+        // Snap frame from live camera video
+        const videoEl = document.getElementById('live-camera-video');
+        const canvasEl = document.getElementById('capture-canvas');
+        canvasEl.width = videoEl.videoWidth || 720;
+        canvasEl.height = videoEl.videoHeight || 1280;
+        const ctx = canvasEl.getContext('2d');
+        ctx.drawImage(videoEl, 0, 0, canvasEl.width, canvasEl.height);
+        const imageDataUrl = canvasEl.toDataURL('image/jpeg', 0.85);
+        stopLiveCamera();
+        runRealImageOCR(imageDataUrl);
+      } else {
+        // Run smooth simulated scan on the displayed sample receipt
+        runSimulatedSampleScan();
+      }
+    }
+
+    // Simulated scan for sample receipt preview
+    function runSimulatedSampleScan() {
+      if (scanTimer) clearInterval(scanTimer);
+      document.getElementById('scan-real-image').classList.add('hidden');
+      document.getElementById('scan-mock-receipt').classList.remove('hidden');
+
+      navigateTo('processing');
+      const progressBar = document.getElementById('scan-progress-bar');
+      const substatus = document.getElementById('scan-substatus');
+      progressBar.style.width = '15%';
+      substatus.textContent = 'Detecting merchant & line items…';
+
+      let progress = 15;
+      scanTimer = setInterval(() => {
+        progress += 22;
+        if (progress >= 45 && progress < 75) {
+          substatus.textContent = 'Extracting tax & payment method…';
+        } else if (progress >= 75) {
+          substatus.textContent = 'Categorizing expense…';
+        }
+        progressBar.style.width = `${Math.min(progress, 100)}%`;
+
+        if (progress >= 105) {
+          clearInterval(scanTimer);
+          setTimeout(() => navigateTo('review'), 220);
+        }
+      }, 380);
+    }
+
+    // Real Client-Side OCR using Tesseract.js when a photo is snapped/uploaded
+    async function runRealImageOCR(imageDataUrl) {
+      if (scanTimer) clearInterval(scanTimer);
+
+      const realImgEl = document.getElementById('scan-real-image');
+      const mockEl = document.getElementById('scan-mock-receipt');
+      realImgEl.src = imageDataUrl;
+      realImgEl.classList.remove('hidden');
+      mockEl.classList.add('hidden');
+
+      navigateTo('processing');
+      const progressBar = document.getElementById('scan-progress-bar');
+      const substatus = document.getElementById('scan-substatus');
+      progressBar.style.width = '10%';
+      substatus.textContent = 'Initializing receipt OCR engine…';
+
+      try {
+        const result = await Tesseract.recognize(imageDataUrl, 'eng', {
+          logger: m => {
+            if (m.status === 'recognizing text') {
+              const pct = Math.max(20, Math.round(m.progress * 95));
+              progressBar.style.width = `${pct}%`;
+              substatus.textContent = `Reading receipt text (${pct}%)…`;
+            }
+          }
+        });
+
+        progressBar.style.width = '100%';
+        substatus.textContent = 'Parsing receipt details…';
+
+        const parsed = parseReceiptText(result.data.text || '');
+        populateReviewForm(
+          parsed.merchant,
+          parsed.date,
+          parsed.total,
+          parsed.tax,
+          parsed.category,
+          'Visa •••• 4242',
+          'OCR Scanned'
+        );
+
+        setTimeout(() => navigateTo('review'), 250);
+      } catch (err) {
+        // Graceful fallback if offline or OCR fails
+        const todayStr = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        populateReviewForm('Scanned Receipt', todayStr, '24.50', '1.96', 'Meals', 'Visa •••• 4242', 'Manual Verify');
+        navigateTo('review');
+      }
+    }
+
+    // Extract Merchant, Total, Tax, and Category from OCR text
+    function parseReceiptText(rawText) {
+      const lines = rawText.split('\n').map(l => l.trim()).filter(l => l.length > 2);
+      
+      // First clean non-numeric line is usually the merchant name
+      let merchant = 'Scanned Merchant';
+      for (const line of lines) {
+        if (/[a-zA-Z]{3,}/.test(line) && !/receipt|welcome|order|date|time|table/i.test(line)) {
+          merchant = line.replace(/[^a-zA-Z0-9\s&'-]/g, '').trim().slice(0, 28);
+          if (merchant.length >= 3) break;
+        }
+      }
+
+      // Extract dollar amounts
+      const moneyMatches = [...rawText.matchAll(/\$?\s*(\d{1,4}\.\d{2})/g)].map(m => parseFloat(m[1]));
+      let total = '18.40';
+      let tax = '1.52';
+
+      if (moneyMatches.length > 0) {
+        const maxVal = Math.max(...moneyMatches);
+        total = maxVal.toFixed(2);
+        const smallerVals = moneyMatches.filter(v => v < maxVal && v > 0);
+        tax = smallerVals.length > 0 ? Math.min(...smallerVals).toFixed(2) : (maxVal * 0.085).toFixed(2);
+      }
+
+      // Guess category from keywords
+      const lower = rawText.toLowerCase();
+      let category = 'Meals';
+      if (/uber|lyft|airline|flight|hotel|parking|shell|chevron|transit/.test(lower)) category = 'Travel';
+      else if (/software|cloud|aws|github|figma|adobe|apple\.com|subscription/.test(lower)) category = 'Software';
+      else if (/staples|office|depot|paper|desk|printer/.test(lower)) category = 'Office';
+
+      const todayStr = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      return { merchant, date: todayStr, total, tax, category };
+    }
+
+    function cancelScan() {
+      if (scanTimer) clearInterval(scanTimer);
+      navigateTo('camera');
+    }
+
+    // Save Expense -> Persist to Phone & Navigate to Dashboard
+    function saveReviewedExpense() {
+      const merchant = document.getElementById('input-merchant').value.trim() || 'Blue Bottle Coffee';
+      const date = document.getElementById('input-date').value.trim() || 'Dec 7, 2026';
+      const total = parseFloat(document.getElementById('input-total').value) || 18.40;
+      const category = document.getElementById('input-category').value || 'Meals';
+      const payment = document.getElementById('input-payment').value.trim() || 'Visa •••• 4242';
+
+      expenses.unshift({
+        id: Date.now(),
+        merchant,
+        amount: total,
+        category,
+        date,
+        payment
+      });
+
+      persistExpenses();
+      showToast(`Saved ${merchant} ($${total.toFixed(2)})`);
+      navigateTo('dashboard');
+    }
+
+    // Compute dynamic category totals from actual expenses array
+    function getCategoryTotals() {
+      const totals = { Meals: 0, Travel: 0, Software: 0, Office: 0 };
+      const counts = { Meals: 0, Travel: 0, Software: 0, Office: 0 };
+      expenses.forEach(item => {
+        const cat = totals.hasOwnProperty(item.category) ? item.category : 'Meals';
+        totals[cat] += item.amount;
+        counts[cat] += 1;
+      });
+      return { totals, counts };
+    }
+
+    // Render Screen 4: Expenses Dashboard
+    function renderDashboard() {
+      const listContainer = document.getElementById('expenses-list-container');
+      const totalEl = document.getElementById('dashboard-total-amount');
+      const countBadge = document.getElementById('expense-count-badge');
+
+      const sum = expenses.reduce((acc, item) => acc + item.amount, 0);
+      totalEl.textContent = `$${sum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      countBadge.textContent = `${expenses.length} items`;
+
+      // Update Top Category & Segmented Bar dynamically
+      const { totals } = getCategoryTotals();
+      let topCat = 'Meals';
+      let topVal = -1;
+      for (const [cat, val] of Object.entries(totals)) {
+        if (val > topVal) {
+          topVal = val;
+          topCat = cat;
+        }
+      }
+
+      const topPct = sum > 0 ? Math.round((topVal / sum) * 100) : 0;
+      document.getElementById('dashboard-top-category').textContent = topCat;
+      document.getElementById('dashboard-top-sub').textContent = `${topPct}% of total spend`;
+      document.getElementById('dashboard-top-dot').className = `w-2 h-2 rounded-full ${CATEGORY_COLORS[topCat]?.dot || 'bg-emerald-500'}`;
+
+      if (sum > 0) {
+        document.getElementById('bar-meals').style.width = `${(totals.Meals / sum) * 100}%`;
+        document.getElementById('bar-travel').style.width = `${(totals.Travel / sum) * 100}%`;
+        document.getElementById('bar-software').style.width = `${(totals.Software / sum) * 100}%`;
+        document.getElementById('bar-office').style.width = `${(totals.Office / sum) * 100}%`;
+      }
+
+      listContainer.innerHTML = expenses.map(item => {
+        const colorObj = CATEGORY_COLORS[item.category] || { dot: 'bg-emerald-500' };
+        return `
+          <div class="bg-white px-3.5 py-3 rounded-2xl border border-slate-200/70 shadow-2xs flex items-center justify-between hover:border-slate-300 transition">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-9 h-9 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-center shrink-0 relative">
+                <span class="text-xs font-bold text-slate-700">${item.merchant.substring(0, 2).toUpperCase()}</span>
+                <span class="w-2.5 h-2.5 rounded-full ${colorObj.dot} ring-2 ring-white absolute -bottom-0.5 -right-0.5"></span>
+              </div>
+              <div class="truncate">
+                <p class="text-xs font-semibold text-slate-900 truncate">${item.merchant}</p>
+                <div class="flex items-center gap-1.5 text-[10px] text-slate-400 mt-0.5">
+                  <span>${item.date}</span>
+                  <span>•</span>
+                  <span>${item.category}</span>
+                </div>
+              </div>
+            </div>
+            <div class="text-right shrink-0 ml-2">
+              <p class="text-xs font-bold text-slate-900">$${item.amount.toFixed(2)}</p>
+              <p class="text-[10px] text-slate-400">${item.payment.slice(-4)}</p>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // Render Screen 5: Reports Chart
+    function renderReportsChart(multiplier = 1) {
+      currentReportMultiplier = multiplier;
+      const ctx = document.getElementById('categoryChart').getContext('2d');
+      const { totals, counts } = getCategoryTotals();
+      
+      const mealsTotal = totals.Meals * multiplier;
+      const travelTotal = totals.Travel * multiplier;
+      const softwareTotal = totals.Software * multiplier;
+      const officeTotal = totals.Office * multiplier;
+      const grandTotal = mealsTotal + travelTotal + softwareTotal + officeTotal;
+
+      document.getElementById('report-donut-total').textContent = `$${Math.round(grandTotal).toLocaleString()}`;
+      document.getElementById('rep-meals').textContent = `$${mealsTotal.toFixed(2)}`;
+      document.getElementById('rep-travel').textContent = `$${travelTotal.toFixed(2)}`;
+      document.getElementById('rep-software').textContent = `$${softwareTotal.toFixed(2)}`;
+      document.getElementById('rep-office').textContent = `$${officeTotal.toFixed(2)}`;
+
+      document.getElementById('rep-meals-count').textContent = `${counts.Meals} transaction${counts.Meals === 1 ? '' : 's'}`;
+      document.getElementById('rep-travel-count').textContent = `${counts.Travel} transaction${counts.Travel === 1 ? '' : 's'}`;
+      document.getElementById('rep-software-count').textContent = `${counts.Software} transaction${counts.Software === 1 ? '' : 's'}`;
+      document.getElementById('rep-office-count').textContent = `${counts.Office} transaction${counts.Office === 1 ? '' : 's'}`;
+
+      if (grandTotal > 0) {
+        document.getElementById('rep-meals-pct').textContent = `${Math.round((mealsTotal / grandTotal) * 100)}%`;
+        document.getElementById('rep-travel-pct').textContent = `${Math.round((travelTotal / grandTotal) * 100)}%`;
+        document.getElementById('rep-software-pct').textContent = `${Math.round((softwareTotal / grandTotal) * 100)}%`;
+        document.getElementById('rep-office-pct').textContent = `${Math.round((officeTotal / grandTotal) * 100)}%`;
+      }
+
+      if (categoryChartInstance) {
+        categoryChartInstance.destroy();
+      }
+
+      categoryChartInstance = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+          labels: ['Meals', 'Travel', 'Software', 'Office'],
+          datasets: [{
+            data: [mealsTotal, travelTotal, softwareTotal, officeTotal],
+            backgroundColor: ['#10b981', '#0ea5e9', '#fbbf24', '#8b5cf6'],
+            borderWidth: 3,
+            borderColor: '#ffffff',
+            hoverOffset: 4
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: '72%',
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#0f172a',
+              padding: 10,
+              cornerRadius: 10,
+              callbacks: {
+                label: (context) => ` $${context.parsed.toFixed(2)}`
+              }
+            }
+          }
+        }
+      });
+    }
+
+    function setReportRange(range, btnEl) {
+      document.querySelectorAll('.range-btn').forEach(b => {
+        b.classList.remove('bg-white', 'text-slate-900', 'shadow-xs', 'font-semibold');
+        b.classList.add('text-slate-600');
+      });
+      btnEl.classList.add('bg-white', 'text-slate-900', 'shadow-xs', 'font-semibold');
+      btnEl.classList.remove('text-slate-600');
+
+      const labelEl = document.getElementById('report-period-label');
+      if (range === 'week') {
+        labelEl.textContent = 'Dec 1 – Dec 7, 2026';
+        renderReportsChart(0.32);
+      } else if (range === 'month') {
+        labelEl.textContent = 'Dec 1 – Dec 31, 2026';
+        renderReportsChart(1);
+      } else {
+        labelEl.textContent = 'Oct 1 – Dec 31, 2026';
+        renderReportsChart(2.85);
+      }
+    }
+
+    // Export CSV action
+    function exportCSV() {
+      const headers = ['Date,Merchant,Category,Amount,Payment'];
+      const rows = expenses.map(e => `"${e.date}","${e.merchant}","${e.category}",${e.amount.toFixed(2)},"${e.payment}"`);
+      const csvContent = "data:text/csv;charset=utf-8," + [headers, ...rows].join("\n");
+      const encodedUri = encodeURI(csvContent);
+      const link = document.createElement("a");
+      link.setAttribute("href", encodedUri);
+      link.setAttribute("download", "ledger_expenses_dec_2026.csv");
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showToast('Exported CSV report');
+    }
+
+    // Reset local storage back to default demo items
+    function resetDemoData() {
+      expenses = [...DEFAULT_EXPENSES];
+      persistExpenses();
+      renderDashboard();
+      renderReportsChart(currentReportMultiplier);
+      showToast('Reset expenses to default sample data');
+    }
+
+    let toastTimeout = null;
+    function showToast(msg) {
+      const banner = document.getElementById('toast-banner');
+      const msgEl = document.getElementById('toast-message');
+      msgEl.textContent = msg;
+      banner.classList.remove('-translate-y-28', 'opacity-0');
+      banner.classList.add('translate-y-0', 'opacity-100');
+
+      if (toastTimeout) clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        banner.classList.add('-translate-y-28', 'opacity-0');
+        banner.classList.remove('translate-y-0', 'opacity-100');
+      }, 2400);
+    }
+
+    // Initialize dashboard on load
+    renderDashboard();
+  </script>
+</body>
+</html>
